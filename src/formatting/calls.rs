@@ -1499,9 +1499,8 @@ impl<'a> Formatter<'a> {
 
     /// Write an argument's type annotation (positional or flag).
     ///
-    /// A user-defined type alias (`rect: Rectangle`) resolves to
-    /// `SyntaxShape::Any` in the AST, which is also the shape of an argument
-    /// without an annotation, so the source text is the only place the alias
+    /// A user-defined type alias (`rect: Rectangle`) reaches the AST as the
+    /// type it names, so the source text is the only place the alias name
     /// survives (issue #251). A written `any` stays dropped on a positional
     /// parameter as before; a flag keeps it, because a flag without a type is
     /// a switch, which changes how it is called.
@@ -1534,7 +1533,10 @@ impl<'a> Formatter<'a> {
         match source_name {
             Some(span)
                 if !written_any
-                    && self.source[span.start..span.end] != *render_shape(shape).as_bytes() =>
+                    && !same_ignoring_whitespace(
+                        &self.source[span.start..span.end],
+                        render_shape(shape).as_bytes(),
+                    ) =>
             {
                 self.write_bytes(&self.source[span.start..span.end]);
             }
@@ -1549,17 +1551,17 @@ impl<'a> Formatter<'a> {
         }
     }
 
-    /// Write one side of an input/output pair. `Type::Any` is either a
-    /// written `any` or an alias the parser resolved, and only the alias
-    /// differs from the normalized text, so a written `any` is still
-    /// normalized (issue #251).
+    /// Write one side of an input/output pair. A written `any` is normalized
+    /// the way main renders it; anything else the source spells differently
+    /// from the resolved type is an alias, and the source is the only place
+    /// its name is left (issue #251).
     fn write_io_side(&mut self, ty: &Type, source: Option<Span>) {
-        // A written `any` is normalized the way main renders it. Anything else
-        // the source spells differently from the resolved type is an alias, and
-        // the source is the only place its name is left (issue #251).
         if let Some(span) = source
             && !self.source[span.start..span.end].eq_ignore_ascii_case(b"any")
-            && self.source[span.start..span.end] != *ty.to_string().as_bytes()
+            && !same_ignoring_whitespace(
+                &self.source[span.start..span.end],
+                ty.to_string().as_bytes(),
+            )
         {
             self.write_bytes(&self.source[span.start..span.end]);
             return;
@@ -1567,8 +1569,8 @@ impl<'a> Formatter<'a> {
         self.write(&ty.to_string());
     }
 
-    /// The `: in -> out` annotation as the source spells it, used when the
-    /// parser resolved a type alias in it to `any` (issue #251).
+    /// The `: in -> out` annotation as the source spells it, used to find the
+    /// alias names the AST no longer carries (issue #251).
     fn signature_type_annotation_from_source(&self, sig_span: Span) -> Option<Span> {
         if sig_span.end > self.source.len() {
             return None;
@@ -1609,8 +1611,8 @@ impl<'a> Formatter<'a> {
         Span::new(params_span.start, params_end)
     }
 
-    /// The `in -> out` pairs as the source spells them, used to recover the
-    /// side of an annotation the parser resolved to `any` (issue #251).
+    /// The `in -> out` pairs as the source spells them, used to find the alias
+    /// names the AST no longer carries (issue #251).
     fn signature_io_pairs_from_source(&self, annotation: Span) -> Option<Vec<(Span, Span)>> {
         let mut annotation = annotation;
         if annotation.end <= annotation.start || annotation.end > self.source.len() {
@@ -1762,9 +1764,9 @@ impl<'a> Formatter<'a> {
             return false;
         }
 
-        // A type alias is a shape of `any` too, so the source is the only
-        // place where a written type shows up. Without this, a parameter
-        // typed with an alias would be laid out like an untyped one.
+        // A written type shows up only in the source. Without this, a
+        // parameter typed with an alias of `any` would be laid out like an
+        // untyped one.
         if args_from_source
             .iter()
             .flat_map(|arg| &arg.types)
@@ -1988,6 +1990,20 @@ impl<'a> Formatter<'a> {
 /// (which the parser rejects), and record and table column names without
 /// the quotes some of them need. Column names are never rewritten, so a
 /// column called `external-argument` keeps its name.
+/// Compare two type spellings ignoring whitespace and commas, which a
+/// multi-line `record<...>` can put where the normalized form has one. An
+/// alias name never matches a built-in spelling, so this only decides whether
+/// the source is a spelling worth keeping or a built-in to normalize.
+fn same_ignoring_whitespace(a: &[u8], b: &[u8]) -> bool {
+    let strip = |s: &[u8]| {
+        s.iter()
+            .copied()
+            .filter(|c| !c.is_ascii_whitespace() && *c != b',')
+            .collect::<Vec<_>>()
+    };
+    strip(a) == strip(b)
+}
+
 fn render_shape(shape: &SyntaxShape) -> String {
     let join = |shapes: &[SyntaxShape]| {
         shapes

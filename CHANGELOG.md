@@ -42,6 +42,9 @@ All notable changes to nufmt are listed here. The format follows
   (`[rs: list<Rectangle>]`) is kept too, and an alias after a `record<...>` or `table<...>` side
   survives a comma written without a space before the next type. A written `: any` on a parameter
   is still dropped ([#252](https://github.com/nushell/nufmt/pull/252), fixes #251).
+- A built-in type that is spelled differently from its normalized form
+  (`record<a:int,b:string>`, `list< int >`, a `record` written over several lines) is still
+  normalized, as before the alias work ([#252](https://github.com/nushell/nufmt/pull/252)).
 
 ## [0.1.6] - 2026-10-21
 

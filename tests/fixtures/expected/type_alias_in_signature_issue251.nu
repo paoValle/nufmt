@@ -82,3 +82,11 @@ def glued-after-record []: nothing -> record<x: int>, string -> Rectangle { 1 }
 def glued-after-nested []: nothing -> list<record<x: int>>, string -> Rectangle { 1 }
 
 def glued-after-table []: nothing -> table<x: int>, string -> Rectangle { 1 }
+
+def spaced-builtin [x: record<a: int, b: string>, --y: list<int>] {
+    $x
+}
+
+def multi-line-record [pr: record<branch: string, title: string>] {
+    $pr
+}
