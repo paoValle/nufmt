@@ -7,7 +7,7 @@ use super::scan::parens_enclose;
 use super::{BranchExpansionKey, CommandType, Formatter};
 use crate::config::ConsistentBranches;
 use nu_protocol::{
-    CollectionColumns, Completion, Signature, Span, SyntaxShape, Type,
+    CollectionColumns, Completion, ParseError, Signature, Span, SyntaxShape, Type,
     ast::{Argument, Expr, Expression, ExternalArgument},
 };
 use nu_utils::NuCow;
@@ -1501,9 +1501,10 @@ impl<'a> Formatter<'a> {
     ///
     /// A user-defined type alias (`rect: Rectangle`) reaches the AST as the
     /// type it names, so the source text is the only place the alias name
-    /// survives (issue #251). A written `any` stays dropped on a positional
-    /// parameter as before; a flag keeps it, because a flag without a type is
-    /// a switch, which changes how it is called.
+    /// survives (issue #251). A built-in type is always rendered from the
+    /// shape, however the source spelled it. A written `any` stays dropped on
+    /// a positional parameter as before; a flag keeps it, because a flag
+    /// without a type is a switch, which changes how it is called.
     fn write_arg_shape(
         &mut self,
         shape: &SyntaxShape,
@@ -1527,16 +1528,11 @@ impl<'a> Formatter<'a> {
         }
 
         self.write(": ");
-        // A user-defined alias survives only in the source: the parser resolves
-        // it to the type it names, so a source that differs from the AST is an
-        // alias and is written as written (issue #251).
         match source_name {
             Some(span)
                 if !written_any
-                    && !same_ignoring_whitespace(
-                        &self.source[span.start..span.end],
-                        render_shape(shape).as_bytes(),
-                    ) =>
+                    && self
+                        .written_type_survives_only_in_source(span, *shape == SyntaxShape::Any) =>
             {
                 self.write_bytes(&self.source[span.start..span.end]);
             }
@@ -1551,22 +1547,46 @@ impl<'a> Formatter<'a> {
         }
     }
 
-    /// Write one side of an input/output pair. A written `any` is normalized
-    /// the way main renders it; anything else the source spells differently
-    /// from the resolved type is an alias, and the source is the only place
-    /// its name is left (issue #251).
+    /// Write one side of an input/output pair. A side only the source can
+    /// spell is written as written; every other side is rendered from the
+    /// resolved type (issue #251).
     fn write_io_side(&mut self, ty: &Type, source: Option<Span>) {
         if let Some(span) = source
-            && !self.source[span.start..span.end].eq_ignore_ascii_case(b"any")
-            && !same_ignoring_whitespace(
-                &self.source[span.start..span.end],
-                ty.to_string().as_bytes(),
-            )
+            && self.written_type_survives_only_in_source(span, *ty == Type::Any)
         {
             self.write_bytes(&self.source[span.start..span.end]);
             return;
         }
         self.write(&ty.to_string());
+    }
+
+    /// Whether the type written at `span` is one only the source can spell, so
+    /// that it has to be copied verbatim: a type alias the working set knows,
+    /// or a name the parser could not resolve — `block`, a type imported from
+    /// another file, a plugin's custom type, a typo. `resolved_any` says the
+    /// name reached the AST as `any`; an `UnknownType` error on the same token
+    /// is how a member of a composite type is caught. Every other type is a
+    /// built-in the parser resolved, and is rendered from the shape
+    /// (issue #251).
+    fn written_type_survives_only_in_source(&self, span: Span, resolved_any: bool) -> bool {
+        let written = &self.source[span.start..span.end];
+        let name_end = written
+            .iter()
+            .position(|b| *b == b'<')
+            .unwrap_or(written.len());
+        let name = written[..name_end].trim_ascii();
+        // A written `any` is normalized, or dropped on a positional parameter.
+        if name.eq_ignore_ascii_case(b"any") {
+            return false;
+        }
+        self.working_set.find_type_alias(name).is_some()
+            || resolved_any
+            || self.working_set.parse_errors.iter().any(|error| {
+                let ParseError::UnknownType(error_span) = error else {
+                    return false;
+                };
+                error_span.contains_span(span) || span.contains_span(*error_span)
+            })
     }
 
     /// The `: in -> out` annotation as the source spells it, used to find the
@@ -1990,20 +2010,6 @@ impl<'a> Formatter<'a> {
 /// (which the parser rejects), and record and table column names without
 /// the quotes some of them need. Column names are never rewritten, so a
 /// column called `external-argument` keeps its name.
-/// Compare two type spellings ignoring whitespace and commas, which a
-/// multi-line `record<...>` can put where the normalized form has one. An
-/// alias name never matches a built-in spelling, so this only decides whether
-/// the source is a spelling worth keeping or a built-in to normalize.
-fn same_ignoring_whitespace(a: &[u8], b: &[u8]) -> bool {
-    let strip = |s: &[u8]| {
-        s.iter()
-            .copied()
-            .filter(|c| !c.is_ascii_whitespace() && *c != b',')
-            .collect::<Vec<_>>()
-    };
-    strip(a) == strip(b)
-}
-
 fn render_shape(shape: &SyntaxShape) -> String {
     let join = |shapes: &[SyntaxShape]| {
         shapes

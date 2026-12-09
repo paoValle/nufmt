@@ -92,3 +92,10 @@ def multi-line-record [pr: record<
   >] {
   $pr
 }
+
+def multi-line-builtin [pr: record<
+    a: list
+    b: int
+  >] {
+  $pr
+}

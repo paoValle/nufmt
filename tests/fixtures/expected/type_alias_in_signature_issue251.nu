@@ -32,7 +32,7 @@ def flag-alias [--rect: Rectangle, --opt: any] {
     $rect
 }
 
-def nested-alias [rs: list<Rectangle>] {
+def nested-alias [rs: list<record<width: int, height: int>>] {
     $rs
 }
 
@@ -88,5 +88,9 @@ def spaced-builtin [x: record<a: int, b: string>, --y: list<int>] {
 }
 
 def multi-line-record [pr: record<branch: string, title: string>] {
+    $pr
+}
+
+def multi-line-builtin [pr: record<a: list<any>, b: int>] {
     $pr
 }
