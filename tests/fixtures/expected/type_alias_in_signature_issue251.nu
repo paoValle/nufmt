@@ -94,3 +94,19 @@ def multi-line-record [pr: record<branch: string, title: string>] {
 def multi-line-builtin [pr: record<a: list<any>, b: int>] {
     $pr
 }
+
+module shapes {
+    type R = record<a: int>
+    export def f [r: R]: R -> R { $r }
+}
+
+def outer [] {
+    type S = record<b: int>
+    def inner [r: S, --s: S] { $r }
+}
+
+type Hidden = record<x: int>
+
+def before-hide [h: Hidden] { $h }
+
+hide Hidden

@@ -7,7 +7,7 @@ use super::scan::parens_enclose;
 use super::{BranchExpansionKey, CommandType, Formatter};
 use crate::config::ConsistentBranches;
 use nu_protocol::{
-    CollectionColumns, Completion, ParseError, Signature, Span, SyntaxShape, Type,
+    CollectionColumns, Completion, ParseError, Signature, Span, SyntaxShape, Type, TypeAliasId,
     ast::{Argument, Expr, Expression, ExternalArgument},
 };
 use nu_utils::NuCow;
@@ -1561,13 +1561,13 @@ impl<'a> Formatter<'a> {
     }
 
     /// Whether the type written at `span` is one only the source can spell, so
-    /// that it has to be copied verbatim: a type alias the working set knows,
-    /// or a name the parser could not resolve — `block`, a type imported from
-    /// another file, a plugin's custom type, a typo. `resolved_any` says the
-    /// name reached the AST as `any`; an `UnknownType` error on the same token
-    /// is how a member of a composite type is caught. Every other type is a
-    /// built-in the parser resolved, and is rendered from the shape
-    /// (issue #251).
+    /// that it has to be copied verbatim: a type alias the working set declared
+    /// anywhere, or a name the parser could not resolve — `block`, a type
+    /// imported from another file, a plugin's custom type, a typo.
+    /// `resolved_any` says the name reached the AST as `any`; an `UnknownType`
+    /// error on the same token is how a member of a composite type is caught.
+    /// Every other type is a built-in the parser resolved, and is rendered from
+    /// the shape (issue #251).
     fn written_type_survives_only_in_source(&self, span: Span, resolved_any: bool) -> bool {
         let written = &self.source[span.start..span.end];
         let name_end = written
@@ -1579,7 +1579,7 @@ impl<'a> Formatter<'a> {
         if name.eq_ignore_ascii_case(b"any") {
             return false;
         }
-        self.working_set.find_type_alias(name).is_some()
+        self.declares_type_alias(name)
             || resolved_any
             || self.working_set.parse_errors.iter().any(|error| {
                 let ParseError::UnknownType(error_span) = error else {
@@ -1587,6 +1587,21 @@ impl<'a> Formatter<'a> {
                 };
                 error_span.contains_span(span) || span.contains_span(*error_span)
             })
+    }
+
+    /// Whether the parser declared `name` as a type alias anywhere. The working
+    /// set keeps every alias it declared, closed scopes included, which
+    /// `find_type_alias` does not: it reads the scopes still open, so an alias
+    /// declared inside a `module` or a `def` body would be missed, and a `hide`
+    /// later in the file would hide every earlier use from it.
+    fn declares_type_alias(&self, name: &[u8]) -> bool {
+        (0..self.working_set.num_type_aliases()).any(|id| {
+            self.working_set
+                .get_type_alias(TypeAliasId::new(id))
+                .name
+                .as_bytes()
+                == name
+        })
     }
 
     /// The `: in -> out` annotation as the source spells it, used to find the
